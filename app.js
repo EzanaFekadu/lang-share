@@ -28,17 +28,26 @@ const store={get:k=>{try{return localStorage.getItem(k)||""}catch{return ""}},se
 const $=s=>document.querySelector(s),uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids.filter(k=>k!=null&&k!==false));return e};
 const t=k=>(UI[ui]||UI.en)[k]||UI.en[k];
-function btn(text,fn,cls="",key=text){
- const b=el("button",{textContent:text,className:cls,type:"button"});b.dataset.f=key;
- // A button stays disabled while its action runs, so a double tap does nothing.
- if(fn)b.onclick=async()=>{if(b.disabled)return;const r=fn();if(r?.then){b.disabled=true;try{await r}finally{b.disabled=false}}};
+// One icon set: 24px grid, drawn with the same stroke.
+const ICONS={play:"M8 5.5v13l10.5-6.5z",stop:"M7 7h10v10H7z",mic:"M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4",
+ left:"M15 5l-7 7 7 7",right:"M9 5l7 7-7 7",learn:"M4 6h11v14H4zM8 3h12v14",listen:"M4 15v-3a8 8 0 0 1 16 0v3M4 15a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2zm16 0a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2z",
+ share:"M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5a6.5 6.5 0 0 1 3.5 5.5",
+ check:"M5 12.5l4.5 4.5L19 7",cross:"M6 6l12 12M18 6L6 18",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",plus:"M12 5v14M5 12h14",file:"M6 3h8l4 4v14H6zM14 3v4h4",send:"M4 12l16-8-6 16-3-6z"};
+function icon(name){
+ const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),path=document.createElementNS(ns,"path");
+ svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");path.setAttribute("d",ICONS[name]);svg.append(path);return svg;
+}
+function btn(text,fn,cls="",key=text,ic){
+ const b=el("button",{className:cls,type:"button"},ic&&icon(ic),text&&el("span",{textContent:text}));b.dataset.f=key;
+ // A button is busy and disabled while its action runs, so a double tap does nothing.
+ if(fn)b.onclick=async()=>{if(b.disabled)return;const r=fn();if(r?.then){b.disabled=true;b.setAttribute("aria-busy","true");try{await r}finally{b.disabled=false;b.removeAttribute("aria-busy")}}};
  return b;
 }
-function toast(text){const d=el("div",{textContent:text});$("#toast").append(d);setTimeout(()=>d.remove(),6000)}
+function toast(text){const d=el("div",{textContent:text,onclick:()=>d.remove()});$("#toast").replaceChildren(d);setTimeout(()=>d.remove(),Math.max(3000,text.length*70))}
 function ask(text,yes="Continue",no="Cancel"){
  return new Promise(done=>{
   const end=v=>{d.close();d.remove();done(v)};
-  const d=el("dialog",{oncancel:e=>{e.preventDefault();end(false)}},el("p",{textContent:text}),el("div",{className:"row"},btn(no,()=>end(false)),btn(yes,()=>end(true),"p")));
+  const d=el("dialog",{oncancel:e=>{e.preventDefault();end(false)}},el("p",{textContent:text}),el("div",{className:"actions"},btn(no,()=>end(false),"quiet"),btn(yes,()=>end(true),"primary")));
   document.body.append(d);d.showModal();
  });
 }
@@ -108,8 +117,10 @@ async function play(r){
 
 // ---- Sync ----
 let syncing=null,again=false,status="";
-const stamp=()=>{const at=+getMeta("last:"+code);return at?"Last synced "+new Date(at).toLocaleString():"Not synced yet"};
-function say(text){status=text;const e=$("#status");if(e)e.textContent=text}
+const stamp=()=>{const at=+getMeta("last:"+code);return at?"Last synced "+new Date(at).toLocaleString([],{dateStyle:"medium",timeStyle:"short"}):"Not synced yet"};
+const isProblem=text=>/^(No connection|Some items|This family)/.test(text);
+function say(text){status=text;const e=$("#status");if(e){e.textContent=text;e.classList.toggle("error",isProblem(text))}const w=$("#waiting");if(w){w.textContent=waiting();w.hidden=!pending()}}
+const waiting=()=>`${pending()} ${pending()==1?"change":"changes"} waiting to be sent.`;
 function sync(){
  if(!code)return Promise.resolve();
  if(syncing){again=true;return syncing}
@@ -190,7 +201,7 @@ async function startRecording(card){
   if(at!=navigation){stream.getTracks().forEach(x=>x.stop());return}
   const type=["audio/mp4","audio/webm"].find(x=>MediaRecorder.isTypeSupported(x));
   const rec=new MediaRecorder(stream,{audioBitsPerSecond:32000,...(type?{mimeType:type}:{})}),parts=[],began=Date.now(),fam=code||null,who=draft.who;
-  const tick=setInterval(()=>{const s=Math.floor((Date.now()-began)/1000),b=$("#mic");if(b)b.textContent=`■ ${t("stop")} (${s}s of ${MAX_SECONDS})`;if(s>=MAX_SECONDS)stopRecording()},250);
+  const tick=setInterval(()=>{const s=Math.floor((Date.now()-began)/1000),b=$("#mic");if(b)b.lastChild.textContent=`${t("stop")} (${s}s of ${MAX_SECONDS})`;if(s>=MAX_SECONDS)stopRecording()},250);
   rec.ondataavailable=e=>parts.push(e.data);
   rec.onstop=async()=>{clearInterval(tick);stream.getTracks().forEach(x=>x.stop());recording=null;await saveRecording(card,new Blob(parts,{type:rec.mimeType}),who,fam)};
   recording={rec,card};rec.start();render();
@@ -212,79 +223,122 @@ async function deleteRecording(r){
 const saveCard=(c,changes)=>{const{k,...rest}=c;put("cards",{...rest,...changes,fam:c.fam&&visible(c)?c.fam:(code||null),dirty:true})};
 
 // ---- Screens ----
-function go(next){stopRecording();tab=next;flip=false;quiz=null;render()}
+function go(next){stopRecording();tab=next;flip=false;quiz=null;render();scrollTo(0,0)}
+const TABS={Learn:"learn",Listen:"listen",Record:"mic",Share:"share"};
+let shown="";
 function render(){
- const focus=document.activeElement?.dataset?.f,inside=document.activeElement?.closest("main");
+ const focus=document.activeElement?.dataset?.f,inside=document.activeElement?.closest(".side,main");
+ const list=$(".words"),scroll=list?.scrollTop||0;
  document.documentElement.lang=ui;
  $("#langs").replaceChildren(...Object.entries(LANGS).map(([k,[native,english]])=>{
   const b=btn("",()=>{stopRecording();lang=k;store.set("lang",k);idx=0;flip=false;sel=null;score=[0,0];quiz=null;render()},k==lang?"on":"","lang-"+k);
   b.append(el("span",{textContent:native,lang:k}),el("small",{textContent:english}));b.setAttribute("aria-pressed",k==lang);return b}));
- $("#tabs").replaceChildren(...["Learn","Listen","Record","Share"].map(n=>{const b=btn(t(n.toLowerCase()),()=>go(n),n==tab?"on":"","tab-"+n);b.dataset.tab=n;if(n==tab)b.setAttribute("aria-current","page");return b}));
- $("#view").replaceChildren(({Learn,Listen,Record,Share})[tab]());
+ $("#tabs").replaceChildren(...Object.entries(TABS).map(([n,ic])=>{const b=btn(t(n.toLowerCase()),()=>go(n),n==tab?"on":"","tab-"+n,ic);b.dataset.tab=n;if(n==tab)b.setAttribute("aria-current","page");return b}));
+ const view=({Learn,Listen,Record,Share})[tab]();
+ // Animate only when the screen changes, not on every redraw.
+ if(shown!=tab+lang){view.classList.add("enter");shown=tab+lang}
+ $("#view").replaceChildren(view);$("#view").removeAttribute("aria-busy");
+ if($(".words"))$(".words").scrollTop=scroll;
  if(focus&&inside)document.querySelector(`[data-f="${CSS.escape(focus)}"]`)?.focus({preventScroll:true});
 }
-const step=d=>{const n=mine().length;idx=(idx+d+n)%n;flip=false;render()};
+const step=d=>{const n=mine().length;if(!n)return;idx=(idx+d+n)%n;flip=false;render()};
+const empty=(ic,title,text,action)=>el("div",{className:"empty"},icon(ic),el("h3",{textContent:title}),el("p",{className:"muted",textContent:text}),action);
+const heading=(title,text)=>el("div",{className:"stack tight"},el("h2",{textContent:title}),text&&el("p",{className:"muted",textContent:text}));
+function voiceRows(list,extra){
+ const seen={};return el("ul",{className:"list"},...list.map(r=>{const n=seen[r.who]=(seen[r.who]||0)+1,name=n>1?`${r.who}, recording ${n}`:r.who;return el("li",{},btn(name,()=>play(r),"voice","play-"+r.id,"play"),extra?.(r,name))}));
+}
+
 function Learn(){
  const list=mine();
- if(!list.length)return el("div",{className:"card",textContent:"All words are hidden. Open Record, then “Add or restore words”."});
+ if(!list.length)return empty("learn","All words are hidden","Bring them back or add your own under Record.",btn("Open Record",()=>{draft.open.add=true;go("Record")},"primary"));
  const c=list[idx=Math.min(idx,list.length-1)],v=voices(c.id),own=!SEEDS.has(c.id);
  const remove=async()=>{
   if(!await ask(own?(code?"Delete this word and its recordings for the whole family?":"Delete this word and its recordings?"):"Hide this word on this phone? You can bring it back under Record.",own?"Delete":"Hide"))return;
   if(own){saveCard(c,{deleted:true});for(const r of voices(c.id))r.fam?put("recs",{...r,audio:null,who:"",deleted:true,synced:false}):drop("recs",r)}
   else{hidden.add(c.id);store.set("hidden",[...hidden].join(","))}
   flip=false;render();sync()};
- return el("div",{},el("div",{className:"card"},el("div",{className:"m",textContent:`${c.cat} · ${idx+1} of ${list.length}`}),
-  el("div",{className:"big",id:"face",textContent:flip?c.word:c.en,lang:flip?c.lang:"en"}),el("div",{className:"m",textContent:flip?c.sound:""}),
-  btn(flip?"Show English":"Show "+LANGS[c.lang][1],()=>{flip=!flip;render()},"p","flip"),
-  el("div",{className:"row"},...v.map(r=>btn("▶ "+r.who,()=>play(r),"","play-"+r.id))),
-  v.length?null:el("div",{className:"m",textContent:"No family recording yet."}),
-  el("div",{className:"row"},btn("● Record this word",()=>{sel=c.id;go("Record")},"","record-this"))),
-  el("div",{className:"row"},btn("← "+t("back"),()=>step(-1),"","back"),btn(t("next")+" →",()=>step(1),"","next")),
-  el("div",{className:"row"},btn(own?"Delete this word":"Hide this word",remove,"link","remove")));
+ const bar=el("div",{className:"bar"},el("i"));bar.firstChild.style.width=(idx+1)/list.length*100+"%";
+ const main=el("div",{className:"stack"},
+  el("div",{},el("div",{className:"progress muted"},el("span",{textContent:c.cat}),el("span",{textContent:`${idx+1} of ${list.length}`})),bar),
+  el("div",{className:"word"},
+   el("p",{id:"face",textContent:flip?c.word:c.en,lang:flip?c.lang:"en"}),
+   flip&&c.sound?el("p",{className:"muted",textContent:c.sound}):null,
+   btn(flip?"Show English":"Show "+LANGS[c.lang][1],()=>{flip=!flip;render()},"primary","flip")),
+  el("div",{className:"stack tight"},
+   el("h3",{textContent:"Family voices"}),
+   v.length?voiceRows(v):el("p",{className:"muted",textContent:"No one has recorded this word yet."}),
+   el("div",{className:"actions"},btn("Record this word",()=>{sel=c.id;go("Record")},"","record-this","mic"))),
+  el("div",{className:"pager"},
+   Object.assign(btn("",()=>step(-1),"icon","back","left"),{ariaLabel:t("back")}),
+   btn(own?"Delete this word":"Hide this word",remove,"quiet mid","remove"),
+   Object.assign(btn("",()=>step(1),"icon","next","right"),{ariaLabel:t("next")})));
+ const words=el("nav",{className:"words",ariaLabel:"All words"},...list.map((o,i)=>{
+  const b=btn(o.en,()=>{idx=i;flip=false;render()},i==idx?"on":"","word-"+o.id);
+  if(voices(o.id).length){const mark=icon("mic");mark.removeAttribute("aria-hidden");mark.setAttribute("aria-label","recorded");b.append(mark)}
+  if(i==idx)b.setAttribute("aria-current","true");return b}));
+ return el("div",{className:"learn"},main,words);
 }
 const shuffle=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(p=>p[1]);
 function Listen(){
  const have=mine().filter(c=>voices(c.id).length);
- if(!have.length)return el("div",{className:"card"},el("p",{textContent:"Listening practice needs at least one voice in this language."}),btn("Record one now",()=>go("Record"),"p"));
+ if(!have.length)return empty("listen","No voices to practise with yet",`Record one ${LANGS[lang][1]} word, or join your family to get theirs.`,btn("Record a word",()=>go("Record"),"primary","record-first","mic"));
  if(!quiz){const c=shuffle(have)[0],seen=new Set([c.en]);const others=shuffle(mine()).filter(o=>!seen.has(o.en)&&seen.add(o.en)).slice(0,3);quiz={c,r:shuffle(voices(c.id))[0],opts:shuffle([c,...others]),picked:null}}
- const q=quiz;
- return el("div",{className:"card"},btn("▶ Play voice",()=>play(q.r),"p","quiz-play"),el("p",{textContent:"What did you hear?"}),
-  el("div",{className:"row"},...q.opts.map(o=>{
-   const right=o.id==q.c.id,mark=!q.picked?"":right?"ok":o==q.picked?"bad":"";
-   return btn((mark=="ok"?"✓ ":mark=="bad"?"✗ ":"")+o.en,()=>{if(q.picked)return;q.picked=o;score[1]++;if(right)score[0]++;render()},mark,"opt-"+o.id)})),
-  q.picked?el("p",{role:"status",textContent:(q.picked.id==q.c.id?"Correct: ":"It was: ")+`${q.c.en} = ${q.c.word} (${q.r.who})`}):null,
-  q.picked?btn(t("next"),()=>{quiz=null;render()},"","quiz-next"):null,el("div",{className:"m",textContent:`Score ${score[0]} of ${score[1]}`}));
+ const q=quiz,right=q.picked?.id==q.c.id;
+ const playBtn=btn("",()=>play(q.r),"primary play","quiz-play","play");playBtn.ariaLabel="Play voice";
+ return el("div",{className:"stack"},
+  el("div",{className:"progress"},el("h2",{textContent:"What did you hear?"}),score[1]?el("span",{className:"muted",textContent:`${score[0]} of ${score[1]} right`}):null),
+  playBtn,
+  el("div",{className:"answers"},...q.opts.map(o=>{
+   const mark=!q.picked?"":o.id==q.c.id?"ok":o==q.picked?"bad":"";
+   const b=btn(o.en,()=>{if(q.picked)return;q.picked=o;score[1]++;if(o.id==q.c.id)score[0]++;render()},mark,"opt-"+o.id);
+   if(mark){const m=icon(mark=="ok"?"check":"cross");m.removeAttribute("aria-hidden");m.setAttribute("aria-label",mark=="ok"?"correct":"wrong");b.append(m)}
+   if(q.picked)b.setAttribute("aria-disabled","true");return b})),
+  q.picked?el("div",{className:"stack tight center"},
+   el("p",{role:"status",textContent:(right?"Correct. ":"Not this time. ")+`${q.r.who} said “${q.c.word}”, which means ${q.c.en}.`}),
+   btn("Next word",()=>{quiz=null;render()},"primary","quiz-next")):null);
 }
-function field(label,value,oninput,id,extra={}){return el("label",{},label,el("input",{value,id,maxLength:200,oninput:e=>oninput(e.target.value),...extra}))}
-function fold(name,title,...kids){return el("details",{className:"card",open:!!draft.open[name],ontoggle:e=>{draft.open[name]=e.target.open}},el("summary",{textContent:title}),...kids)}
+function field(label,value,oninput,id,extra={}){return el("label",{className:"field"},label,el("input",{value,id,maxLength:200,autocomplete:"off",oninput:e=>{e.target.removeAttribute("aria-invalid");oninput(e.target.value)},...extra}))}
+// Show a form error beside the field it belongs to.
+function invalid(id,message){const i=$("#"+id);i.setAttribute("aria-invalid","true");i.parentNode.querySelector(".error")?.remove();i.parentNode.append(el("p",{className:"error",role:"alert",textContent:message}));i.focus()}
+function fold(name,title,...kids){return el("details",{open:!!draft.open[name],ontoggle:e=>{draft.open[name]=e.target.open}},el("summary",{},el("span",{textContent:title}),icon("right")),el("div",{className:"stack tight"},...kids))}
 function Record(){
  const list=mine(true).filter(c=>!hidden.has(c.id)||c.id==sel);
- const restore=hidden.size?btn(`Restore hidden words (${hidden.size})`,()=>{hidden.clear();store.set("hidden","");render()}):null;
+ const restore=hidden.size?btn(`Restore hidden words (${hidden.size})`,()=>{hidden.clear();store.set("hidden","");render()},"quiet"):null;
  const add=fold("add","Add or restore words",
-  field("New word or phrase: English",draft.newen,v=>draft.newen=v,"newen"),
+  field("New word or phrase in English",draft.newen,v=>draft.newen=v,"newen"),
   field("In "+LANGS[lang][1],draft.neww,v=>draft.neww=v,"neww",{lang}),
-  btn("Add card",()=>{const en=draft.newen.trim(),word=draft.neww.trim();if(!en||!word)return toast("Fill in both boxes.");
-   const n={id:lang+"-"+uid(),lang,cat:"Our family",en,word,sound:""};saveCard(n,{});sel=n.id;draft.newen=draft.neww="";toast("Word added.");render();sync()}),restore);
- if(!list.length)return el("div",{},add);
+  el("div",{className:"actions"},btn("Add card",()=>{const en=draft.newen.trim(),word=draft.neww.trim();
+   if(!en)return invalid("newen","Enter the English meaning.");if(!word)return invalid("neww",`Enter the ${LANGS[lang][1]} word.`);
+   const n={id:lang+"-"+uid(),lang,cat:"Our family",en,word,sound:""};saveCard(n,{});sel=n.id;draft.newen=draft.neww="";toast("Word added.");render();sync()},"primary","add-card","plus"),restore));
+ if(!list.length)return el("div",{className:"stack"},empty("mic","No words to record","Add a word, or restore the hidden ones."),add);
  const c=list.find(x=>x.id==sel)||list[0];sel=c.id;
  const spell=draft.spell[c.id]||{word:c.word,sound:c.sound||""},edit=(k,v)=>{draft.spell[c.id]={...(draft.spell[c.id]||spell),[k]:v}};
- const pick=el("select",{id:"pick",onchange:e=>{stopRecording();sel=e.target.value;render()}},...list.map(o=>el("option",{value:o.id,textContent:`${o.en}: ${o.word}`,selected:o.id==c.id})));
- const mic=btn(recording?"■ "+t("stop"):"● "+t("start"),()=>recording?stopRecording():startRecording(c),"p","mic");mic.id="mic";
+ const pick=el("select",{id:"pick",disabled:!!recording,onchange:e=>{stopRecording();sel=e.target.value;render()}},...list.map(o=>el("option",{value:o.id,textContent:`${o.en}: ${o.word}`,selected:o.id==c.id})));
+ const mic=el("button",{id:"mic",type:"button",className:recording?"live":"",onclick:()=>recording?stopRecording():startRecording(c)},
+  el("span",{className:"dot"},icon(recording?"stop":"mic")),el("span",{textContent:t(recording?"stop":"start")}));mic.dataset.f="mic";
  const file=el("input",{type:"file",accept:"audio/*",id:"file",onchange:e=>e.target.files[0]&&saveRecording(c,e.target.files[0],draft.who)});
- return el("div",{},
-  el("div",{className:"card"},el("label",{},"Word",pick),field(t("who"),draft.who,v=>{draft.who=v;store.set("who",v)},"who",{placeholder:"e.g. Grandmother, Asmara accent",maxLength:80}),mic,
-   ...voices(c.id).map(r=>el("div",{className:"row"},btn("▶ "+r.who,()=>play(r),"","play-"+r.id),btn(t("del"),()=>deleteRecording(r),"","del-"+r.id))),
-   el("label",{},"Or add a saved voice note",file)),
-  fold("spell","Fix the spelling",field("Spelling",spell.word,v=>edit("word",v),"word",{lang}),field("How it sounds, in Latin letters",spell.sound,v=>edit("sound",v),"sound"),
-   btn(t("save"),()=>{const d=draft.spell[c.id]||spell;if(!d.word.trim())return toast("The spelling cannot be empty.");saveCard(c,{word:d.word.trim(),sound:d.sound.trim()});delete draft.spell[c.id];toast("Spelling saved.");render();sync()},"","save-spelling")),
+ const v=voices(c.id);
+ return el("div",{className:"stack"},
+  heading("Record a voice"),
+  el("label",{className:"field"},"Word",pick),
+  field(t("who"),draft.who,x=>{draft.who=x;store.set("who",x)},"who",{placeholder:"For example, Grandmother",maxLength:80}),
+  mic,
+  el("div",{className:"actions",style:"justify-content:center"},el("label",{className:"file"},icon("file"),"Add a saved voice note",file)),
+  v.length?voiceRows(v,(r,name)=>Object.assign(btn("",()=>deleteRecording(r),"icon quiet danger","del-"+r.id,"trash"),{ariaLabel:t("del")+" "+name})):null,
+  fold("spell","Fix the spelling",field("Spelling",spell.word,x=>edit("word",x),"word",{lang}),field("How it sounds, in Latin letters",spell.sound,x=>edit("sound",x),"sound"),
+   el("div",{className:"actions"},btn(t("save"),()=>{const d=draft.spell[c.id]||spell;if(!d.word.trim())return invalid("word","The spelling cannot be empty.");saveCard(c,{word:d.word.trim(),sound:d.sound.trim()});delete draft.spell[c.id];toast("Spelling saved.");render();sync()},"primary","save-spelling"))),
   add);
 }
 function FamilySync(){
- const note=text=>el("p",{textContent:text});
+ const note=text=>el("p",{className:"muted",textContent:text});
  if(!code){
   let text="";
-  return el("div",{className:"card"},note("Family sync saves your words and voices online, so relatives get them automatically."),
-   btn("Start a family",startFamily,"p"),field("Or paste a family link to join","",v=>text=v,"code",{maxLength:500}),btn(t("join"),()=>join(text)));
+  return el("div",{className:"stack"},
+   el("div",{className:"panel stack tight"},el("h3",{textContent:"Start a family"}),note("Your words and voices are saved online, and relatives get them automatically."),
+    el("div",{className:"actions"},btn("Start a family",startFamily,"primary","Start a family","share"))),
+   el("form",{className:"panel stack tight",noValidate:true,onsubmit:e=>{e.preventDefault();if(!/[0-9a-f]{32}\s*$/.test(text))return invalid("code","Paste the whole link your relative sent.");join(text)}},
+    el("h3",{textContent:"Join your family"}),field("Family link","",v=>text=v,"code",{maxLength:500,inputMode:"url"}),
+    el("div",{className:"actions"},Object.assign(btn(t("join"),null,"","join"),{type:"submit"}))));
  }
  const link=linkFor(code),owner=store.get("owner:"+code);let typed="";
  const iphone=/iPhone|iPad|iPod/.test(navigator.userAgent)&&!(navigator.standalone||matchMedia("(display-mode: standalone)").matches);
@@ -294,17 +348,18 @@ function FamilySync(){
    for(const [s,m] of [["cards",cards],["recs",recs]])for(const x of [...m.values()].filter(x=>x.fam==gone)){drop(s,x);if(!x.deleted&&(s=="cards"||x.audio))put(s,{...x,fam:null})}
    leaveFamily();toast("Online copy deleted.")}
   catch(e){toast("Could not delete: "+(e.server?e.message:"check your connection."))}};
- return el("div",{},
-  iphone?el("div",{className:"card"},note("On iPhone, the Home screen app does not share data with Safari. To use it there: copy the link, tap Share then “Add to Home Screen”, open the new app, and paste the link under Share."),btn("Copy link",()=>copy(link,"Link copied."))):null,
-  el("div",{className:"card"},note("Family sync is on. Anyone with this link can hear, add and delete recordings, so send it only to family."),
+ const now=status||stamp();
+ return el("div",{className:"stack"},
+  el("div",{className:"panel stack tight"},el("h3",{textContent:"Invite your family"}),note("Anyone with this link can hear, add and delete recordings. Send it only to family."),
    el("input",{id:"link",value:link,readOnly:true,ariaLabel:"Invite link",onfocus:e=>e.target.select()}),
-   el("div",{className:"row"},btn("Send invite link",async()=>{if(!navigator.share)return copy(link,"Link copied.");try{await navigator.share({url:link})}catch(e){if(e.name!="AbortError")await copy(link,"Link copied.")}},"p"),btn("Sync now",()=>sync())),
-   el("p",{id:"status",className:"m",role:"status",textContent:status||stamp()}),
-   pending()?el("p",{className:"m",textContent:pending()+" changes waiting to be sent."}):null),
+   el("div",{className:"actions"},btn("Send invite link",async()=>{if(!navigator.share)return copy(link,"Link copied.");try{await navigator.share({url:link})}catch(e){if(e.name!="AbortError")await copy(link,"Link copied.")}},"primary","send-link","send")),
+   el("div",{className:"syncline"},el("p",{id:"status",className:"muted status"+(isProblem(now)?" error":""),role:"status",textContent:now}),btn("Sync now",()=>sync(),"quiet")),
+   el("p",{id:"waiting",className:"muted",textContent:waiting(),hidden:!pending()})),
+  iphone?el("div",{className:"panel stack tight"},el("h3",{textContent:"Add to your iPhone Home screen"}),note("The Home screen app does not share data with Safari. Copy the link, tap Share, then “Add to Home Screen”. Open the new app and paste the link under Share."),el("div",{className:"actions"},btn("Copy link",()=>copy(link,"Link copied.")))):null,
   fold("manage","Manage this family",
-   owner?el("div",{},note("This phone holds the owner key, which is needed to delete the family. Keep a copy somewhere safe."),el("div",{className:"row"},btn("Copy owner key",()=>copy(owner,"Owner key copied. Do not share it.")),btn("Delete online copy",deleteOnline)))
-    :el("div",{},field("Owner key (only needed to delete the family)","",v=>typed=v,"owner"),btn(t("save"),()=>{if(!/^[0-9a-f]{32}$/.test(typed.trim()))return toast("That is not an owner key.");store.set("owner:"+code,typed.trim());render()},"","save-owner")),
-   el("div",{className:"row"},btn("Leave on this phone",async()=>{if(await ask((pending()?"Some changes have not been sent yet. ":"")+"Stop syncing on this phone? Save the invite link first if you may return.","Leave"))leaveFamily()}))));
+   ...(owner?[note("This phone holds the owner key, which is needed to delete the family. Keep a copy somewhere safe."),el("div",{className:"actions"},btn("Copy owner key",()=>copy(owner,"Owner key copied. Do not share it.")),btn("Delete online copy",deleteOnline,"quiet danger","delete-family","trash"))]
+    :[field("Owner key (only needed to delete the family)","",v=>typed=v,"owner"),el("div",{className:"actions"},btn(t("save"),()=>{if(!/^[0-9a-f]{32}$/.test(typed.trim()))return invalid("owner","That is not an owner key.");store.set("owner:"+code,typed.trim());render()},"","save-owner"))]),
+   el("div",{className:"actions"},btn("Leave on this phone",async()=>{if(await ask((pending()?"Some changes have not been sent yet. ":"")+"Stop syncing on this phone? Save the invite link first if you may return.","Leave"))leaveFamily()},"quiet"))));
 }
 const pack=async()=>{
  const list=liveRecs();for(const r of list)await getAudio(r);
@@ -323,7 +378,6 @@ function loadPack(text){
  return `Added ${m} recordings and ${n} words.`;
 }
 function Share(){
- let ready=null;
  const send=async()=>{
   let f;try{f=new File([await pack()],"family-pack.json",{type:"application/json"})}catch{return toast("Some recordings are not downloaded yet. Connect and try again.")}
   if(!await ask("This file contains your family's voices and names. Send it only to people who agreed to that."))return;
@@ -331,8 +385,10 @@ function Share(){
   el("a",{href:URL.createObjectURL(f),download:f.name}).click()};
  const file=el("input",{type:"file",id:"import",accept:".json,application/json",onchange:async e=>{
   try{const text=await e.target.files[0].text();if(code&&!await ask("Words and recordings in this pack will also be shared with your online family."))return;toast(loadPack(text));render();sync()}catch{toast("That is not a Family Voices pack.")}}});
- return el("div",{},!code&&liveRecs().length?el("p",{className:"m",textContent:"Your recordings exist only on this phone. Start a family or save a family pack as a backup."}):null,
-  FamilySync(),fold("packs","Share without internet sync",el("p",{textContent:"Save your words and recordings as a file, or add a file a relative sent you."}),btn("Send or save family pack",send),el("label",{},"Add a pack from a relative",file)));
+ return el("div",{className:"stack"},
+  heading("Share with family",!code&&liveRecs().length?"Your recordings are only on this phone. Start a family or save a pack to back them up.":""),
+  FamilySync(),fold("packs","Share without internet sync",el("p",{className:"muted",textContent:"Save your words and recordings as a file, or add a file a relative sent you."}),
+   el("div",{className:"actions"},btn("Send or save family pack",send,"","send-pack","send"),el("label",{className:"file"},icon("file"),"Add a relative's pack",file))));
 }
 
 (async()=>{
@@ -340,7 +396,9 @@ function Share(){
  $("#ui").replaceChildren(...[["en","English"],["am","አማርኛ (draft)"],["ti","ትግርኛ (draft)"],["om","Afaan Oromoo (draft)"]].map(([value,textContent])=>el("option",{value,textContent,selected:value==ui})));
  $("#ui").onchange=e=>{ui=e.target.value;store.set("ui",ui);render()};
  render();if(!db)toast("This browser will not keep your recordings after you close the page.");
- addEventListener("online",()=>sync());addEventListener("hashchange",fromLink);
+ addEventListener("online",()=>sync());
+ // Keyboard: left and right arrows move between words.
+ addEventListener("keydown",e=>{if(tab!="Learn"||e.altKey||e.ctrlKey||e.metaKey||$("dialog")||["INPUT","SELECT"].includes(e.target.tagName))return;if(e.key=="ArrowRight")step(1);if(e.key=="ArrowLeft")step(-1)});addEventListener("hashchange",fromLink);
  document.addEventListener("visibilitychange",()=>{if(document.hidden)stopRecording();else sync()});
  setInterval(()=>{if(!document.hidden)sync()},60000);
  fromLink();sync();
