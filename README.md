@@ -16,8 +16,8 @@ Deleting the whole family also needs the **owner key**, kept on the phone that s
 then paste the link in the new app.
 
 ## Database
-Supabase project `iyxzgfxtogrblliikghn`. Migrations are in `supabase/migrations` (the first one, `family_voices_sync`,
-was applied directly and is replaced by v2). Audio is in the private `fv-audio` bucket, reached through the
+Supabase project `iyxzgfxtogrblliikghn`. Both migrations are in `supabase/migrations`; settings are in `supabase/config.toml`.
+Audio is in the private `fv-audio` bucket, reached through the
 `fv-audio` edge function (`supabase/functions`), deployed with JWT checks off because it checks the family code itself.
 
 Limits: 5 new families a day per network address and 50 a day overall; 1000 families; per family 300 recordings and

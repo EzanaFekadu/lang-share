@@ -1,0 +1,11 @@
+# Records the settings of the hosted project (ref iyxzgfxtogrblliikghn).
+# Review the differences before running `supabase config push`.
+project_id = "iyxzgfxtogrblliikghn"
+
+[storage.buckets.fv-audio]
+public = false
+file_size_limit = "1MiB"
+allowed_mime_types = ["audio/*", "video/mp4", "video/webm", "application/ogg"]
+
+[functions.fv-audio]
+verify_jwt = false
